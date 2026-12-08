@@ -381,6 +381,11 @@ def make_dict_structure_fn_from_attrs(
     if _cattrs_detailed_validation:
         lines.append("  res = {}")
         lines.append("  errors = []")
+        # One location note per entry in ``errors``; kept separate from the
+        # raised exceptions so a single exception object raised at several
+        # positions is reported at every position without mutation or shared
+        # state.
+        lines.append("  notes = []")
         invocation_lines.append("**res,")
         internal_arg_parts["__c_cve"] = ClassValidationError
         internal_arg_parts["__c_avn"] = AttributeValidationNote
@@ -447,7 +452,7 @@ def make_dict_structure_fn_from_attrs(
                 pi_lines.append(f"{i}except Exception as e:")
                 i = f"{i}  "
                 pi_lines.append(
-                    f'{i}e.__notes__ = getattr(e, \'__notes__\', []) + [__c_avn("Structuring class {cl.__qualname__} @ attribute {an}", "{an}", __c_type_{an})]'
+                    f'{i}notes.append(__c_avn("Structuring class {cl.__qualname__} @ attribute {an}", "{an}", __c_type_{an}))'
                 )
                 pi_lines.append(f"{i}errors.append(e)")
 
@@ -475,7 +480,7 @@ def make_dict_structure_fn_from_attrs(
                 lines.append(f"{i}except Exception as e:")
                 i = f"{i}  "
                 lines.append(
-                    f'{i}e.__notes__ = getattr(e, \'__notes__\', []) + [__c_avn("Structuring class {cl.__qualname__} @ attribute {an}", "{an}", __c_type_{an})]'
+                    f'{i}notes.append(__c_avn("Structuring class {cl.__qualname__} @ attribute {an}", "{an}", __c_type_{an}))'
                 )
                 lines.append(f"{i}errors.append(e)")
 
@@ -487,7 +492,7 @@ def make_dict_structure_fn_from_attrs(
             ]
 
         post_lines.append(
-            f"  if errors: raise __c_cve('While structuring ' + {cl_name!r}, errors, __cl)"
+            f"  if errors: raise __c_cve.with_location_notes('While structuring ' + {cl_name!r}, errors, __cl, notes)"
         )
         if not pi_lines:
             instantiation_lines = (
@@ -988,13 +993,13 @@ def mapping_structure_factory(
             )
             globs["enumerate"] = enumerate
 
-            lines.append("  res = {}; errors = []")
+            lines.append("  res = {}; errors = []; notes = []")
             lines.append("  for k, v in mapping.items():")
             lines.append("    try:")
             lines.append(f"      value = {v_s}")
             lines.append("    except Exception as e:")
             lines.append(
-                "      e.__notes__ = getattr(e, '__notes__', []) + [IterableValidationNote(f'Structuring mapping value @ key {k!r}', k, val_type)]"
+                "      notes.append(IterableValidationNote(f'Structuring mapping value @ key {k!r}', k, val_type))"
             )
             lines.append("      errors.append(e)")
             lines.append("      continue")
@@ -1003,12 +1008,12 @@ def mapping_structure_factory(
             lines.append("      res[key] = value")
             lines.append("    except Exception as e:")
             lines.append(
-                "      e.__notes__ = getattr(e, '__notes__', []) + [IterableValidationNote(f'Structuring mapping key @ key {k!r}', k, key_type)]"
+                "      notes.append(IterableValidationNote(f'Structuring mapping key @ key {k!r}', k, key_type))"
             )
             lines.append("      errors.append(e)")
             lines.append("  if errors:")
             lines.append(
-                f"    raise IterableValidationError('While structuring ' + {repr(cl)!r}, errors, __cattr_mapping_cl)"
+                f"    raise IterableValidationError.with_location_notes('While structuring ' + {repr(cl)!r}, errors, __cattr_mapping_cl, notes)"
             )
         else:
             lines.append(f"  res = {{{k_s}: {v_s} for k, v in mapping.items()}}")

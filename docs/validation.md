@@ -17,7 +17,10 @@ When structuring a class, _cattrs_ will gather any exceptions on a field-by-fiel
 
 When structuring sequences and mappings, _cattrs_ will gather any exceptions on a key- or index-basis and raise them as a {class}`cattrs.IterableValidationError`, which is a subclass of {class}`BaseValidationError <cattrs.BaseValidationError>`.
 
-The exceptions will also have their `__notes__` attributes set, as per [PEP 678](https://www.python.org/dev/peps/pep-0678/), showing the field, key or index for each inner exception.
+Each entry of a validation group carries a location note ({class}`cattrs.AttributeValidationNote` for class members, {class}`cattrs.IterableValidationNote` for iterable indices and mapping keys) with the field name, key or index and the target type.
+The notes are returned by the group's `group_exceptions()` method: it returns `(located, unlocated)`, where `located` is a list of `(exception, note)` pairs and `unlocated` is the list of exceptions without a coordinate.
+The location records are kept *alongside* the raised exceptions instead of being appended to the exceptions' `__notes__`; this means a single exception object raised by a shared hook at several positions is reported once per position, the original exception's `args` and `__notes__` are left untouched, and sharing a converter and hooks between threads cannot mix up locations.
+Groups constructed by hand still work: their location notes are read from the sub-exceptions' `__notes__` as before.
 
 A simple example involving a class containing a list and a dictionary:
 
@@ -115,6 +118,38 @@ A useful pattern is wrapping the default, {func}`cattrs.v.format_exception` func
 ```
 
 If even more customization is required, {func}`cattrs.transform_error` can be copied over into your codebase and adjusted as needed.
+
+### Filtering Failures
+
+Because validation errors are [PEP 654](https://peps.python.org/pep-0654/) exception groups, you can filter them with `split` and `subgroup` just like any other `ExceptionGroup`.
+Cattrs keeps the per-entry location records when a group is derived by these methods, so the filtered groups can be passed straight to {func}`cattrs.transform_error` and every remaining leaf is reported at its original field, key or index:
+
+```{doctest} class
+
+>>> from cattrs import structure, transform_error
+>>> from cattrs.errors import ClassValidationError
+
+>>> try:
+...     structure({"a_list": ["a"], "a_dict": {"str": "a"}}, Class)
+... except ClassValidationError as exc:
+...     group = exc
+
+>>> [note.name for _, note in group.group_exceptions()[0]]
+['a_list', 'a_dict']
+
+>>> matching, remaining = group.split(ValueError)
+>>> remaining is None
+True
+>>> print(transform_error(matching))
+['invalid value for type, expected int @ $.a_list[0]', "invalid value for type, expected int @ $.a_dict['str']"]
+
+>>> print(transform_error(group.subgroup(ValueError)))
+['invalid value for type, expected int @ $.a_list[0]', "invalid value for type, expected int @ $.a_dict['str']"]
+```
+
+`split` returns a `(matching, non_matching)` tuple (either side may be `None`), while `subgroup` returns only the matching group (or `None`).
+The predicate can be an exception type, a tuple of types or a callable.
+The original group is not modified by filtering, so its report stays available afterwards.
 
 ## Non-detailed Validation
 

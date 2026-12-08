@@ -321,6 +321,7 @@ def make_dict_structure_fn(
 
     if _cattrs_detailed_validation:
         lines.append("  errors = []")
+        lines.append("  notes = []")
         internal_arg_parts["__c_cve"] = ClassValidationError
         internal_arg_parts["__c_avn"] = AttributeValidationNote
         for ix, a in enumerate(attrs):
@@ -378,7 +379,7 @@ def make_dict_structure_fn(
             lines.append(f"{i}except Exception as e:")
             i = f"{i}  "
             lines.append(
-                f'{i}e.__notes__ = [*getattr(e, \'__notes__\', []), __c_avn("Structuring typeddict {cl.__qualname__} @ attribute {an}", "{an}", {tn})]'
+                f'{i}notes.append(__c_avn("Structuring typeddict {cl.__qualname__} @ attribute {an}", "{an}", {tn}))'
             )
             lines.append(f"{i}errors.append(e)")
 
@@ -390,7 +391,7 @@ def make_dict_structure_fn(
             ]
 
         post_lines.append(
-            f"  if errors: raise __c_cve('While structuring ' + {cl.__name__!r}, errors, __cl)"
+            f"  if errors: raise __c_cve.with_location_notes('While structuring ' + {cl.__name__!r}, errors, __cl, notes)"
         )
     else:
         non_required = []

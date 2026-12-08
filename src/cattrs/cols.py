@@ -131,22 +131,23 @@ def list_structure_factory(type: type, converter: BaseConverter) -> StructureHoo
             obj: Iterable[T], _: type = type, _handler=handler, _elem_type=elem_type
         ) -> list[T]:
             errors = []
+            notes = []
             res = []
             ix = 0  # Avoid `enumerate` for performance.
             for e in obj:
                 try:
-                    res.append(handler(e, _elem_type))
+                    res.append(_handler(e, _elem_type))
                 except Exception as e:
                     msg = IterableValidationNote(
                         f"Structuring {type} @ index {ix}", ix, elem_type
                     )
-                    e.__notes__ = [*getattr(e, "__notes__", []), msg]
+                    notes.append(msg)
                     errors.append(e)
                 finally:
                     ix += 1
             if errors:
-                raise IterableValidationError(
-                    f"While structuring {type!r}", errors, type
+                raise IterableValidationError.with_location_notes(
+                    f"While structuring {type!r}", errors, type, notes
                 )
 
             return res

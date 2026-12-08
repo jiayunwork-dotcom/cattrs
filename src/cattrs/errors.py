@@ -21,16 +21,125 @@ class StructureHandlerNotFoundError(Exception):
         return self.message
 
 
+#: A location note carried by a validation group entry.
+ValidationNote = Union["AttributeValidationNote", "IterableValidationNote"]
+
+#: Per-entry location records, aligned with ``BaseExceptionGroup.exceptions``.
+#: ``None`` means the group was built by hand (or by older code) and location
+#: information has to be read from the sub-exceptions' ``__notes__``.
+LocationNotes = Optional[tuple[Optional[ValidationNote], ...]]
+
+
+def _group_exceptions_by_notes(
+    group: "BaseValidationError", note_cls: type[ValidationNote]
+) -> tuple[list[tuple[Exception, ValidationNote]], list[Exception]]:
+    """Split a validation group's entries into located and unlocated ones.
+
+    Groups produced by cattrs carry an ordered sequence of location notes
+    parallel to their exceptions, so a single exception object raised at
+    several positions is reported at every position with its own coordinate.
+    Groups constructed manually keep working: their location notes are read
+    from the sub-exceptions' ``__notes__``.
+    """
+    excs_with_notes: list[tuple[Exception, ValidationNote]] = []
+    other_excs: list[Exception] = []
+    location_notes = group._location_notes
+
+    for index, subexc in enumerate(group.exceptions):
+        if location_notes is not None:
+            note = location_notes[index]
+            if note is not None and note.__class__ is note_cls:
+                excs_with_notes.append((subexc, note))
+            else:
+                other_excs.append(subexc)
+            continue
+
+        if hasattr(subexc, "__notes__"):
+            for note in subexc.__notes__:
+                if note.__class__ is note_cls:
+                    excs_with_notes.append((subexc, note))
+                    break
+            else:
+                other_excs.append(subexc)
+        else:
+            other_excs.append(subexc)
+
+    return excs_with_notes, other_excs
+
+
 class BaseValidationError(ExceptionGroup):
     cl: type
+    _location_notes: LocationNotes
 
     def __new__(cls, message: str, excs: Sequence[Exception], cl: type) -> Self:
         obj = super().__new__(cls, message, excs)
         obj.cl = cl
+        # Groups built directly (by callers, older cattrs versions or
+        # unpickling) do not carry parallel location records; their location
+        # information is read from the sub-exceptions' ``__notes__``.
+        obj._location_notes = None
+        return obj
+
+    @classmethod
+    def with_location_notes(
+        cls,
+        message: str,
+        excs: Sequence[Exception],
+        cl: type,
+        location_notes: Sequence[Optional[ValidationNote]],
+    ) -> Self:
+        """Create a group with one location record per exception entry.
+
+        The records stay aligned with ``excs`` by position. This is the only
+        way cattrs' generated and hand-written hooks attach coordinates: the
+        raised exceptions themselves are never modified.
+        """
+        obj = cls(message, excs, cl)
+        notes = tuple(location_notes)
+        if len(notes) < len(excs):
+            notes = notes + (None,) * (len(excs) - len(notes))
+        elif len(notes) > len(excs):
+            notes = notes[: len(excs)]
+        obj._location_notes = notes
         return obj
 
     def derive(self, excs: Sequence[Exception]) -> Self:
-        return self.__class__(self.message, excs, self.cl)
+        """Derive a new group from a sequence of sub-exceptions.
+
+        `ExceptionGroup.split` and `subgroup` build their filtered groups
+        through this method. The location records are carried over by matching
+        the requested entries against this group's entries in order, so
+        filtered groups still point at the original field, key or index --
+        including when the same exception object occurs several times and
+        when nested groups are replaced by their own filtered results.
+        """
+        aligned = self._align_location_notes(excs)
+        if aligned is None:
+            return self.__class__(self.message, excs, self.cl)
+        return self.with_location_notes(self.message, excs, self.cl, aligned)
+
+    def _align_location_notes(self, excs: Sequence[BaseException]) -> LocationNotes:
+        if self._location_notes is None:
+            return None
+
+        selected: list[Optional[ValidationNote]] = []
+        search_from = 0
+        for exc in excs:
+            matched_index: Optional[int] = None
+            for index in range(search_from, len(self.exceptions)):
+                original = self.exceptions[index]
+                if original is exc or (
+                    isinstance(original, ExceptionGroup)
+                    and isinstance(exc, ExceptionGroup)
+                ):
+                    matched_index = index
+                    break
+            if matched_index is None:
+                selected.append(None)
+            else:
+                selected.append(self._location_notes[matched_index])
+                search_from = matched_index + 1
+        return tuple(selected)
 
 
 class IterableValidationNote(str):
@@ -56,20 +165,7 @@ class IterableValidationError(BaseValidationError):
         self,
     ) -> tuple[list[tuple[Exception, IterableValidationNote]], list[Exception]]:
         """Split the exceptions into two groups: with and without validation notes."""
-        excs_with_notes = []
-        other_excs = []
-        for subexc in self.exceptions:
-            if hasattr(subexc, "__notes__"):
-                for note in subexc.__notes__:
-                    if note.__class__ is IterableValidationNote:
-                        excs_with_notes.append((subexc, note))
-                        break
-                else:
-                    other_excs.append(subexc)
-            else:
-                other_excs.append(subexc)
-
-        return excs_with_notes, other_excs
+        return _group_exceptions_by_notes(self, IterableValidationNote)  # type: ignore[return-value]
 
 
 class AttributeValidationNote(str):
@@ -95,20 +191,7 @@ class ClassValidationError(BaseValidationError):
         self,
     ) -> tuple[list[tuple[Exception, AttributeValidationNote]], list[Exception]]:
         """Split the exceptions into two groups: with and without validation notes."""
-        excs_with_notes = []
-        other_excs = []
-        for subexc in self.exceptions:
-            if hasattr(subexc, "__notes__"):
-                for note in subexc.__notes__:
-                    if note.__class__ is AttributeValidationNote:
-                        excs_with_notes.append((subexc, note))
-                        break
-                else:
-                    other_excs.append(subexc)
-            else:
-                other_excs.append(subexc)
-
-        return excs_with_notes, other_excs
+        return _group_exceptions_by_notes(self, AttributeValidationNote)  # type: ignore[return-value]
 
 
 class ForbiddenExtraKeysError(Exception):

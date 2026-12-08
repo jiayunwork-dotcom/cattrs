@@ -13,6 +13,9 @@ Our backwards-compatibility policy can be found [here](https://github.com/python
 
 ## Unreleased
 
+- Fix detailed validation reporting when a structure hook raises the same exception object at several positions (for example two fields or list elements sharing one hook): every failure is now reported at its own Python field name, declared TypedDict key, zero-based index or input mapping key instead of all being attributed to the first position.
+  Location coordinates are kept as per-entry records on the validation groups and are propagated by `ExceptionGroup.split` and `ExceptionGroup.subgroup`, so filtered groups still point at the original locations and `cattrs.transform_error` formats each surviving leaf once with the original exception and target type.
+  Hook-raised exceptions are no longer mutated with validation notes, preserving their original `args` and `__notes__` and making a shared converter and hooks safe to use from multiple threads; groups constructed manually still read caller-provided notes.
 - {func}`cattrs.strategies.configure_tagged_union` now accepts a `tags` mapping of union members to non-empty tuples of tag aliases.
   In this mode the tag key is `_type`; every alias is accepted when structuring (the tag is removed before the member hook runs), while only the first alias of each member's tuple is written when unstructuring.
   Tables are validated (keys cover the union exactly; tags are non-empty, case-sensitive strings unique across the table), can be replaced at runtime, and tag ownership is pinned to the member from the first successful configuration so retired tags can only be restored to their original member.

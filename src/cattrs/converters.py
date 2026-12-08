@@ -795,6 +795,7 @@ class BaseConverter:
             handler = self._structure_func.dispatch(elem_type)
             if self.detailed_validation:
                 errors = []
+                notes = []
                 res = deque()
                 ix = 0  # Avoid `enumerate` for performance.
                 for e in obj:
@@ -804,13 +805,13 @@ class BaseConverter:
                         msg = IterableValidationNote(
                             f"Structuring {cl} @ index {ix}", ix, elem_type
                         )
-                        e.__notes__ = [*getattr(e, "__notes__", []), msg]
+                        notes.append(msg)
                         errors.append(e)
                     finally:
                         ix += 1
                 if errors:
-                    raise IterableValidationError(
-                        f"While structuring {cl!r}", errors, cl
+                    raise IterableValidationError.with_location_notes(
+                        f"While structuring {cl!r}", errors, cl, notes
                     )
             else:
                 res = deque(handler(e, elem_type) for e in obj)
@@ -826,6 +827,7 @@ class BaseConverter:
         handler = self._structure_func.dispatch(elem_type)
         if self.detailed_validation:
             errors = []
+            notes = []
             res = set()
             ix = 0
             for e in obj:
@@ -837,12 +839,14 @@ class BaseConverter:
                         ix,
                         elem_type,
                     )
-                    exc.__notes__ = [*getattr(exc, "__notes__", []), msg]
+                    notes.append(msg)
                     errors.append(exc)
                 finally:
                     ix += 1
             if errors:
-                raise IterableValidationError(f"While structuring {cl!r}", errors, cl)
+                raise IterableValidationError.with_location_notes(
+                    f"While structuring {cl!r}", errors, cl, notes
+                )
             return res if structure_to is set else structure_to(res)
         if structure_to is set:
             return {handler(e, elem_type) for e in obj}
@@ -864,6 +868,7 @@ class BaseConverter:
             key_handler = self._structure_func.dispatch(key_type)
             val_handler = self._structure_func.dispatch(val_type)
             errors = []
+            notes = []
             res = {}
 
             for k, v in obj.items():
@@ -873,7 +878,7 @@ class BaseConverter:
                     msg = IterableValidationNote(
                         f"Structuring mapping value @ key {k!r}", k, val_type
                     )
-                    exc.__notes__ = [*getattr(exc, "__notes__", []), msg]
+                    notes.append(msg)
                     errors.append(exc)
                     continue
 
@@ -884,11 +889,13 @@ class BaseConverter:
                     msg = IterableValidationNote(
                         f"Structuring mapping key @ key {k!r}", k, key_type
                     )
-                    exc.__notes__ = [*getattr(exc, "__notes__", []), msg]
+                    notes.append(msg)
                     errors.append(exc)
 
             if errors:
-                raise IterableValidationError(f"While structuring {cl!r}", errors, cl)
+                raise IterableValidationError.with_location_notes(
+                    f"While structuring {cl!r}", errors, cl, notes
+                )
             return res
 
         if key_type in ANIES:
@@ -922,6 +929,7 @@ class BaseConverter:
             conv = self._structure_func.dispatch(tup_type)
             if self.detailed_validation:
                 errors = []
+                notes = []
                 res = []
                 ix = 0
                 for e in obj:
@@ -931,13 +939,13 @@ class BaseConverter:
                         msg = IterableValidationNote(
                             f"Structuring {tup} @ index {ix}", ix, tup_type
                         )
-                        exc.__notes__ = [*getattr(exc, "__notes__", []), msg]
+                        notes.append(msg)
                         errors.append(exc)
                     finally:
                         ix += 1
                 if errors:
-                    raise IterableValidationError(
-                        f"While structuring {tup!r}", errors, tup
+                    raise IterableValidationError.with_location_notes(
+                        f"While structuring {tup!r}", errors, tup, notes
                     )
                 return tuple(res)
             return tuple(conv(e, tup_type) for e in obj)
@@ -946,6 +954,7 @@ class BaseConverter:
         exp_len = len(tup_params)
         if self.detailed_validation:
             errors = []
+            notes = []
             res = []
             for ix, (t, e) in enumerate(zip(tup_params, obj)):
                 try:
@@ -955,16 +964,19 @@ class BaseConverter:
                     msg = IterableValidationNote(
                         f"Structuring {tup} @ index {ix}", ix, t
                     )
-                    exc.__notes__ = [*getattr(exc, "__notes__", []), msg]
+                    notes.append(msg)
                     errors.append(exc)
             if len(obj) != exp_len:
                 problem = "Not enough" if len(res) < exp_len else "Too many"
                 exc = ValueError(f"{problem} values in {obj!r} to structure as {tup!r}")
-                msg = f"Structuring {tup}"
-                exc.__notes__ = [*getattr(exc, "__notes__", []), msg]
+                # The length mismatch belongs to the tuple container itself,
+                # not to a particular index.
                 errors.append(exc)
+                notes.append(None)
             if errors:
-                raise IterableValidationError(f"While structuring {tup!r}", errors, tup)
+                raise IterableValidationError.with_location_notes(
+                    f"While structuring {tup!r}", errors, tup, notes
+                )
             return tuple(res)
 
         if len(obj) != exp_len:

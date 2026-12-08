@@ -34,14 +34,28 @@ def test_class_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == [
-        "Structuring class test_class_validation.<locals>.Test @ attribute a"
-    ]
-
     assert repr(exc.value.exceptions[1]) == repr(KeyError("c"))
-    assert exc.value.exceptions[1].__notes__ == [
+
+    with_notes, without_notes = exc.value.group_exceptions()
+    assert without_notes == []
+    (first_exc, first_note), (second_exc, second_note) = with_notes
+
+    assert first_exc is exc.value.exceptions[0]
+    assert first_note == (
+        "Structuring class test_class_validation.<locals>.Test @ attribute a"
+    )
+    assert first_note.name == "a"
+    assert first_note.type is int
+
+    assert second_exc is exc.value.exceptions[1]
+    assert second_note == (
         "Structuring class test_class_validation.<locals>.Test @ attribute c"
-    ]
+    )
+    assert second_note.name == "c"
+    assert second_note.type is str
+    # Location metadata is carried by the group, not by mutating the raised
+    # exceptions' notes.
+    assert not hasattr(exc.value.exceptions[0], "__notes__")
 
 
 def test_external_class_validation():
@@ -71,16 +85,20 @@ def test_list_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == [
-        "Structuring typing.List[int] @ index 2"
-    ]
-
     assert repr(exc.value.exceptions[1]) == repr(
         ValueError("invalid literal for int() with base 10: 'c'")
     )
-    assert exc.value.exceptions[1].__notes__ == [
-        "Structuring typing.List[int] @ index 4"
-    ]
+
+    with_notes, _ = exc.value.group_exceptions()
+    (first_exc, first_note), (second_exc, second_note) = with_notes
+    assert first_exc is exc.value.exceptions[0]
+    assert first_note == "Structuring typing.List[int] @ index 2"
+    assert first_note.index == 2
+    assert first_note.type is int
+    assert second_exc is exc.value.exceptions[1]
+    assert second_note == "Structuring typing.List[int] @ index 4"
+    assert second_note.index == 4
+    assert second_note.type is int
 
 
 def test_deque_validation():
@@ -93,16 +111,18 @@ def test_deque_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == [
-        "Structuring typing.Deque[int] @ index 2"
-    ]
-
     assert repr(exc.value.exceptions[1]) == repr(
         ValueError("invalid literal for int() with base 10: 'c'")
     )
-    assert exc.value.exceptions[1].__notes__ == [
-        "Structuring typing.Deque[int] @ index 4"
-    ]
+
+    with_notes, _ = exc.value.group_exceptions()
+    (_, first_note), (_, second_note) = with_notes
+    assert first_note == "Structuring typing.Deque[int] @ index 2"
+    assert first_note.index == 2
+    assert first_note.type is int
+    assert second_note == "Structuring typing.Deque[int] @ index 4"
+    assert second_note.index == 4
+    assert second_note.type is int
 
 
 def test_mapping_validation(converter):
@@ -115,16 +135,18 @@ def test_mapping_validation(converter):
         assert repr(exc.value.exceptions[0]) == repr(
             ValueError("invalid literal for int() with base 10: 'b'")
         )
-        assert exc.value.exceptions[0].__notes__ == [
-            "Structuring mapping value @ key '2'"
-        ]
-
         assert repr(exc.value.exceptions[1]) == repr(
             ValueError("invalid literal for int() with base 10: 'c'")
         )
-        assert exc.value.exceptions[1].__notes__ == [
-            "Structuring mapping key @ key 'c'"
-        ]
+
+        with_notes, _ = exc.value.group_exceptions()
+        (_, value_note), (_, key_note) = with_notes
+        assert value_note == "Structuring mapping value @ key '2'"
+        assert value_note.index == "2"
+        assert value_note.type is int
+        assert key_note == "Structuring mapping key @ key 'c'"
+        assert key_note.index == "c"
+        assert key_note.type is int
     else:
         with pytest.raises(ValueError):
             converter.structure({"1": 1, "2": "b", "c": 3}, Dict[int, int])
@@ -142,10 +164,11 @@ def test_counter_validation(detailed_validation: bool):
         assert repr(exc.value.exceptions[0]) == repr(
             ValueError("invalid literal for int() with base 10: 'b'")
         )
-        assert exc.value.exceptions[0].__notes__ == [
-            "Structuring mapping value @ key 'b'"
-        ]
-
+        with_notes, _ = exc.value.group_exceptions()
+        _, note = with_notes[0]
+        assert note == "Structuring mapping value @ key 'b'"
+        assert note.index == "b"
+        assert note.type is int
     else:
         with pytest.raises(ValueError):
             c.structure({"1": 1, "2": "b", "c": 3}, Counter[str])
@@ -161,7 +184,11 @@ def test_set_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == ["Structuring set @ element 'a'"]
+    with_notes, _ = exc.value.group_exceptions()
+    _, note = with_notes[0]
+    assert note == "Structuring set @ element 'a'"
+    assert isinstance(note.index, int)
+    assert note.type is int
 
 
 def test_frozenset_validation():
@@ -174,7 +201,11 @@ def test_frozenset_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == ["Structuring frozenset @ element 'a'"]
+    with_notes, _ = exc.value.group_exceptions()
+    _, note = with_notes[0]
+    assert note == "Structuring frozenset @ element 'a'"
+    assert isinstance(note.index, int)
+    assert note.type is int
 
 
 def test_homo_tuple_validation():
@@ -187,9 +218,11 @@ def test_homo_tuple_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == [
-        "Structuring typing.Tuple[int, ...] @ index 2"
-    ]
+    with_notes, _ = exc.value.group_exceptions()
+    _, note = with_notes[0]
+    assert note == "Structuring typing.Tuple[int, ...] @ index 2"
+    assert note.index == 2
+    assert note.type is int
 
 
 def test_hetero_tuple_validation():
@@ -202,9 +235,11 @@ def test_hetero_tuple_validation():
     assert repr(exc.value.exceptions[0]) == repr(
         ValueError("invalid literal for int() with base 10: 'a'")
     )
-    assert exc.value.exceptions[0].__notes__ == [
-        "Structuring typing.Tuple[int, int, int] @ index 2"
-    ]
+    with_notes, _ = exc.value.group_exceptions()
+    _, note = with_notes[0]
+    assert note == "Structuring typing.Tuple[int, int, int] @ index 2"
+    assert note.index == 2
+    assert note.type is int
 
 
 def test_notes_pickling():
