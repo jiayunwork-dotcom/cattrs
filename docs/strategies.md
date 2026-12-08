@@ -71,6 +71,75 @@ This also means union members can be reused in multiple unions easily.
 The strategy can also be called with a type alias of a union.
 ```
 
+### Multiple Tag Aliases and Swappable Tables
+
+For services that rotate tag values (for example while migrating clients from an old tag to a new one), `configure_tagged_union` accepts an explicit `tags` mapping: every member of the union maps to a non-empty tuple of tag aliases.
+All aliases are accepted when structuring; only the first alias of each member's tuple is written when unstructuring.
+Tags must be non-empty strings, are compared case-sensitively, and must be unique across the whole table; the tag key is fixed to `_type`.
+
+```{doctest} tagged_union_tags
+
+>>> from cattrs.strategies import configure_tagged_union
+>>> from cattrs import Converter
+>>> from typing import Union
+
+>>> @define
+... class A:
+...     a: int
+
+>>> @define
+... class B:
+...     b: str
+
+>>> U = Union[A, B]
+>>> c = Converter()
+>>> configure_tagged_union(U, c, tags={A: ("a2", "a1"), B: ("b",)})
+
+>>> c.unstructure(A(1), unstructure_as=U)
+{'a': 1, '_type': 'a2'}
+
+>>> c.structure({'_type': 'a1', 'a': 1}, U)
+A(a=1)
+
+>>> c.structure({'_type': 'b', 'b': 'x'}, U)
+B(b='x')
+```
+
+Calling the strategy again with new `tags` replaces the whole table.
+Each tag keeps the member it was first successfully configured with as its owner, so a retired tag can only be restored to that same member.
+Invalid tables and attempts to move a tag to another member raise `ValueError`, and the previously effective table and ownership are left unchanged.
+Concurrently submitted configurations are serialized, so their combined result is equivalent to some sequential ordering.
+The hooks read an immutable snapshot of the table, so a conversion already in flight keeps using the table it started with while another thread can swap the table and complete new conversions even if a member hook is blocked.
+`Converter.copy()` inherits both the effective table and the tag ownership history; the original and the copy can then be reconfigured independently.
+
+```{doctest} tagged_union_tags
+
+>>> configure_tagged_union(U, c, tags={A: ("a2",), B: ("b2", "b")})
+>>> c.unstructure(A(1), unstructure_as=U)
+{'a': 1, '_type': 'a2'}
+
+>>> c.unstructure(B('x'), unstructure_as=U)
+{'b': 'x', '_type': 'b2'}
+
+>>> c.structure({'_type': 'b', 'b': 'x'}, U)
+B(b='x')
+
+>>> c2 = c.copy()
+>>> c2.structure({'_type': 'b', 'b': 'y'}, U)
+B(b='y')
+
+>>> configure_tagged_union(U, c2, tags={A: ("a2", "a1"), B: ("b2", "b")})
+>>> c2.structure({'_type': 'a1', 'a': 2}, U)
+A(a=2)
+```
+
+A union that has been configured with `tags` cannot be reconfigured with the tag-generator mode (omitting `tags`); doing so raises `ValueError`.
+Unions that have never used `tags` keep working exactly as before.
+
+```{versionadded} 25.4
+The `tags` parameter adds explicit multi-alias, swappable tag tables.
+```
+
 ### Real-life Case Study
 
 The Apple App Store supports [server callbacks](https://developer.apple.com/documentation/appstoreservernotifications), by which Apple sends a JSON payload to a URL of your choice.

@@ -11,6 +11,15 @@ The third number is for emergencies when we need to start branches for older rel
 
 Our backwards-compatibility policy can be found [here](https://github.com/python-attrs/cattrs/blob/main/.github/SECURITY.md).
 
+## Unreleased
+
+- {func}`cattrs.strategies.configure_tagged_union` now accepts a `tags` mapping of union members to non-empty tuples of tag aliases.
+  In this mode the tag key is `_type`; every alias is accepted when structuring (the tag is removed before the member hook runs), while only the first alias of each member's tuple is written when unstructuring.
+  Tables are validated (keys cover the union exactly; tags are non-empty, case-sensitive strings unique across the table), can be replaced at runtime, and tag ownership is pinned to the member from the first successful configuration so retired tags can only be restored to their original member.
+  Invalid configurations and ownership changes raise `ValueError` without altering the active table or ownership; concurrent configurations are serialized and hooks use an immutable table snapshot.
+  `Converter.copy()` (and `copy.deepcopy`) inherits the effective table and ownership with independent subsequent updates.
+  A union configured with `tags` cannot be reconfigured in the legacy `tag_generator`/`tag_name`/`default` mode.
+
 ## 25.3.0 (2025-10-07)
 
 - **Potentially breaking**: [Abstract sets](https://docs.python.org/3/library/collections.abc.html#collections.abc.Set) are now structured into frozensets.

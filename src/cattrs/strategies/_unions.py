@@ -1,11 +1,13 @@
 from collections import defaultdict
-from typing import Any, Callable, Union
+from collections.abc import Mapping
+from typing import Any, Callable, Optional, Union
 
 from attrs import NOTHING, NothingType
 
 from .. import BaseConverter
 from .._compat import get_newtype_base, is_literal, is_subclass, is_union_type
 from ..typealiases import is_type_alias
+from ._tagged_table import configure_tags_table
 
 __all__ = [
     "configure_tagged_union",
@@ -25,6 +27,7 @@ def configure_tagged_union(
     tag_generator: Callable[[type], str] = default_tag_generator,
     tag_name: str = "_type",
     default: Union[type, NothingType] = NOTHING,
+    tags: Optional[Mapping[type, tuple[str, ...]]] = None,
 ) -> None:
     """
     Configure the converter so that `union` (which should be a union, or a type alias
@@ -40,6 +43,16 @@ def configure_tagged_union(
         unstructured payload. By default, `'_type'`.
     :param default: An optional class to be used if the tag information
         is not present when structuring.
+    :param tags: When provided, an explicit table mapping every member of
+        `union` to a non-empty tuple of tag aliases. The table is validated
+        (keys must cover the union exactly, tags must be non-empty strings and
+        unique across the whole table, case-sensitively) and the tag key is
+        fixed to ``'_type'``. Every alias is accepted when structuring; only
+        the first alias of each member's tuple is written when unstructuring.
+        The table can be replaced by calling this function again with new
+        `tags`; each tag keeps the member it was first successfully configured
+        with, so a retired tag can only be restored to that member. A union
+        already configured with `tags` cannot be reconfigured without `tags`.
 
     The tagged union strategy currently only works with the dict
     un/structuring base strategy.
@@ -48,9 +61,24 @@ def configure_tagged_union(
 
     ..  versionchanged:: 25.1
         Type aliases of unions are now also supported.
+
+    .. versionadded:: 25.4
+        The `tags` parameter for explicit, multi-alias, swappable tag tables.
     """
     if is_type_alias(union):
         union = union.__value__
+
+    if tags is not None:
+        configure_tags_table(union, converter, tags)
+        return
+
+    if union in converter._tagged_union_tables:
+        raise ValueError(
+            f"{union!r} has already been configured with an explicit tags "
+            "table; reconfigure it by passing the new table as the tags= "
+            "argument instead of the tag_generator/tag_name/default mode."
+        )
+
     args = union.__args__
     tag_to_hook = {}
     exact_cl_unstruct_hooks = {}

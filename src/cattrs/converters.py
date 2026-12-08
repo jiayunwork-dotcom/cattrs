@@ -174,6 +174,7 @@ class BaseConverter:
         "_struct_copy_skip",
         "_structure_attrs",
         "_structure_func",
+        "_tagged_union_tables",
         "_union_struct_registry",
         "_unstruct_copy_skip",
         "_unstructure_attrs",
@@ -211,6 +212,11 @@ class BaseConverter:
 
         self.detailed_validation = detailed_validation
         self._union_struct_registry: dict[Any, Callable[[Any, type[T]], T]] = {}
+        # Per-union state for the explicit ``tags=`` mode of the tagged union
+        # strategy; values are ``cattrs.strategies._tagged_table.
+        # TaggedUnionTable`` instances (kept duck-typed here to avoid an import
+        # cycle).
+        self._tagged_union_tables: dict[Any, Any] = {}
 
         # Create a per-instance cache.
         if unstruct_strat is UnstructureStrategy.AS_DICT:
@@ -998,6 +1004,19 @@ class BaseConverter:
     def __deepcopy__(self, _) -> BaseConverter:
         return self.copy()
 
+    def _copy_tagged_union_tables(self, res: BaseConverter) -> None:
+        """Copy dynamic tagged-union tables onto a converter copy.
+
+        Each table state is cloned (with its tag ownership history) and its
+        stable dispatcher hooks are re-registered on ``res``, so the original
+        and the copy own independent tables which can be reconfigured separately.
+        """
+        for union, state in self._tagged_union_tables.items():
+            new_state = state.clone(res)
+            res._tagged_union_tables[union] = new_state
+            res.register_structure_hook(union, new_state.structure_hook)
+            res.register_unstructure_hook(union, new_state.unstructure_hook)
+
     def copy(
         self,
         dict_factory: Callable[[], Any] | None = None,
@@ -1035,6 +1054,8 @@ class BaseConverter:
 
         self._unstructure_func.copy_to(res._unstructure_func, self._unstruct_copy_skip)
         self._structure_func.copy_to(res._structure_func, self._struct_copy_skip)
+
+        self._copy_tagged_union_tables(res)
 
         return res
 
@@ -1444,6 +1465,8 @@ class Converter(BaseConverter):
             res._unstructure_func, skip=self._unstruct_copy_skip
         )
         self._structure_func.copy_to(res._structure_func, skip=self._struct_copy_skip)
+
+        self._copy_tagged_union_tables(res)
 
         return res
 
